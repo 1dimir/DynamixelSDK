@@ -24,6 +24,12 @@ import serial
 import sys
 import platform
 
+try:
+    import termios
+    TERMIOS_ERRORS = (termios.error,)
+except ImportError:  # Not POSIX: pyserial raises SerialException only
+    TERMIOS_ERRORS = ()
+
 LATENCY_TIMER = 16
 DEFAULT_BAUDRATE = 1000000
 
@@ -48,7 +54,12 @@ class PortHandler(object):
         self.is_open = False
 
     def clearPort(self):
-        self.ser.reset_input_buffer()
+        # pyserial (serialposix) lets the termios.error of tcflush out unwrapped,
+        # e.g. EIO once the USB adapter is unplugged, unlike its other port errors
+        try:
+            self.ser.reset_input_buffer()
+        except TERMIOS_ERRORS as error:
+            raise serial.SerialException('Failed to reset the input buffer: {}'.format(error)) from error
 
     def setPortName(self, port_name):
         self.port_name = port_name
@@ -111,18 +122,22 @@ class PortHandler(object):
         if self.is_open:
             self.closePort()
 
-        self.ser = serial.Serial(
-            port=self.port_name,
-            baudrate=self.baudrate,
-            # parity = serial.PARITY_ODD,
-            # stopbits = serial.STOPBITS_TWO,
-            bytesize=serial.EIGHTBITS,
-            timeout=0
-        )
+        try:
+            # pyserial (serialposix) lets the termios.error of tcflush in open() out unwrapped
+            self.ser = serial.Serial(
+                port=self.port_name,
+                baudrate=self.baudrate,
+                # parity = serial.PARITY_ODD,
+                # stopbits = serial.STOPBITS_TWO,
+                bytesize=serial.EIGHTBITS,
+                timeout=0
+            )
+        except TERMIOS_ERRORS as error:
+            raise serial.SerialException('Failed to open {}: {}'.format(self.port_name, error)) from error
 
         self.is_open = True
 
-        self.ser.reset_input_buffer()
+        self.clearPort()
 
         self.tx_time_per_byte = (1000.0 / self.baudrate) * 10.0
 
